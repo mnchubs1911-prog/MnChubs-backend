@@ -40,6 +40,19 @@ const mimeToExt = {
   'image/png': 'png',
 };
 
+const extToMime = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+  zip: 'application/zip',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+};
+
 /** Return the best download filename for a resource. */
 const getDownloadName = (resource) => {
   const explicit = resource.originalName || resource.downloadName || resource.fileName;
@@ -406,14 +419,16 @@ export const downloadResource = async (req, res, next) => {
     resource.save().catch((e) => console.error('Download count save error:', e.message));
 
     const downloadName = getDownloadName(resource);
+    const ext = path.extname(downloadName).toLowerCase().replace('.', '');
     const contentType =
-      resource.contentType || resource.mimeType || resource.fileType || 'application/octet-stream';
+      extToMime[ext] ||
+      resource.contentType ||
+      resource.mimeType ||
+      resource.fileType ||
+      'application/octet-stream';
 
     // Build safe Cloudinary URL
     let fileUrl = toHttps(resource.fileUrl);
-
-    // Check if it is a raw upload (raw resource type does not support transformations like fl_attachment)
-    const isRaw = fileUrl.includes('/raw/upload/');
 
     // Add fl_attachment with encoded filename so Cloudinary sets Content-Disposition
     // This is the fallback for large files (>4.5MB) that can't be proxied through Vercel.
@@ -424,8 +439,9 @@ export const downloadResource = async (req, res, next) => {
       .replace(/\./g, '%2E'); // encode dots — critical for Cloudinary to accept the URL
 
     let cloudinaryDownloadUrl = fileUrl;
-    if (fileUrl.includes('cloudinary.com') && fileUrl.includes('/upload/') && !isRaw) {
+    if (fileUrl.includes('cloudinary.com') && fileUrl.includes('/upload/')) {
       // Remove any existing transformation flags first and insert fl_attachment
+      // This works for both images (/image/upload/) and raw files (/raw/upload/)
       cloudinaryDownloadUrl = fileUrl.replace(
         '/upload/',
         `/upload/fl_attachment:${safeCloudinaryName}/`

@@ -21,9 +21,12 @@ const sanitizeBase = (value = 'file') => {
 /**
  * Configure Cloudinary Storage for resource files (PDF, Docs, Images).
  *
- * IMPORTANT: public_id must NOT include the extension when `format` is set.
- * Cloudinary appends the format as the URL extension automatically.
- * Including the extension in public_id causes doubled extensions (Notes.pdf.pdf).
+ * IMPORTANT:
+ * - For image resources, public_id must NOT include the extension when `format` is set.
+ *   Cloudinary appends the format as the URL extension automatically.
+ * - For raw resources (PDF, DOCX, ZIP, etc.), Cloudinary ignores the `format` parameter.
+ *   Therefore, the extension must be explicitly included in the `public_id` to prevent
+ *   the file from being saved without any extension.
  */
 const resourceStorage = new CloudinaryStorage({
   cloudinary,
@@ -31,9 +34,10 @@ const resourceStorage = new CloudinaryStorage({
     const originalName = file.originalname || 'file';
     const extension = path.extname(originalName).toLowerCase().replace('.', '');
     const baseOnly = sanitizeBase(originalName); // extension-free base name
+    const isImage = file.mimetype.startsWith('image/');
 
     let folder = 'mnchub/others';
-    if (file.mimetype.startsWith('image/')) {
+    if (isImage) {
       folder = 'mnchub/images';
     } else if (file.mimetype === 'application/pdf') {
       folder = 'mnchub/documents';
@@ -48,11 +52,13 @@ const resourceStorage = new CloudinaryStorage({
     return {
       folder,
       // raw → preserves all non-image file types exactly
-      resource_type: file.mimetype.startsWith('image/') ? 'image' : 'raw',
-      // format adds the correct extension to the Cloudinary URL
-      format: extension || undefined,
-      // public_id is JUST the base — no extension — to avoid Notes.pdf.pdf
-      public_id: `${Date.now()}-${baseOnly}`,
+      resource_type: isImage ? 'image' : 'raw',
+      // format is only set for images to let Cloudinary append it automatically
+      format: isImage ? (extension || undefined) : undefined,
+      // public_id includes the extension ONLY for raw files
+      public_id: isImage
+        ? `${Date.now()}-${baseOnly}`
+        : `${Date.now()}-${baseOnly}${extension ? `.${extension}` : ''}`,
       // Store original filename as a Cloudinary context tag for traceability
       context: `original_name=${originalName}`,
     };
