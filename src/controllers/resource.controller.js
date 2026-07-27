@@ -11,6 +11,7 @@ import User from '../models/User.js';
 import { AppError } from '../middlewares/errorHandler.js';
 import { paginateResults } from '../utils/helpers.js';
 import { createNotification } from '../services/notification.service.js';
+import cloudinary from '../config/cloudinary.js';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -427,32 +428,43 @@ export const downloadResource = async (req, res, next) => {
       resource.fileType ||
       'application/octet-stream';
 
-    // Build safe Cloudinary URL
-    let fileUrl = toHttps(resource.fileUrl);
+    // Extract publicId
+    let publicId = resource.filePublicId;
+    if (!publicId && resource.fileUrl) {
+      try {
+        const parts = resource.fileUrl.split('/upload/');
+        if (parts.length > 1) {
+          const pathAfterUpload = parts[1].replace(/^v\d+\//, '');
+          publicId = pathAfterUpload.replace(/\.[^/.]+$/, '');
+        }
+      } catch (e) {
+        console.error('Error parsing publicId from URL:', e);
+      }
+    }
 
-    // Add fl_attachment with encoded filename so Cloudinary sets Content-Disposition
-    // This is the fallback for large files (>4.5MB) that can't be proxied through Vercel.
-    // Cloudinary REQUIRES dots in fl_attachment filenames to be encoded as %2E.
-    // An unencoded dot (e.g. fl_attachment:Notes.pdf) causes HTTP 400.
-    const safeCloudinaryName = encodeURIComponent(downloadName)
-      .replace(/%2F/g, '/')   // keep folder slashes literal
-      .replace(/\./g, '%2E'); // encode dots — critical for Cloudinary to accept the URL
+    const isImage = resource.fileUrl?.includes('/image/upload/') || false;
+    const downloadExt = ext || 'pdf';
 
-    let cloudinaryDownloadUrl = fileUrl;
-    if (fileUrl.includes('cloudinary.com') && fileUrl.includes('/upload/')) {
-      // Remove any existing transformation flags first and insert fl_attachment
-      // This works for both images (/image/upload/) and raw files (/raw/upload/)
-      cloudinaryDownloadUrl = fileUrl.replace(
-        '/upload/',
-        `/upload/fl_attachment:${safeCloudinaryName}/`
-      );
+    // Generate signed download URL using Cloudinary SDK.
+    // This utilizes Cloudinary's secure signature to bypass account PDF restrictions.
+    let cloudinaryDownloadUrl;
+    try {
+      cloudinaryDownloadUrl = cloudinary.utils.private_download_url(publicId, downloadExt, {
+        resource_type: isImage ? 'image' : 'raw',
+        type: 'upload',
+        attachment: true,
+        expires_at: Math.floor(Date.now() / 1000) + 3600, // 1 hour expiry
+      });
+    } catch (err) {
+      console.error('Error generating private download URL:', err.message);
+      cloudinaryDownloadUrl = toHttps(resource.fileUrl);
     }
 
     // If the client wants a JSON response (React frontend), return URLs + metadata
     if (req.query.json === 'true') {
       return res.status(200).json({
         success: true,
-        url: cloudinaryDownloadUrl,  // Use the Cloudinary URL with fl_attachment (or raw fallback)
+        url: cloudinaryDownloadUrl,
         filename: downloadName,
         mimeType: contentType,
       });
@@ -463,7 +475,8 @@ export const downloadResource = async (req, res, next) => {
     res.setHeader('Content-Disposition', buildDownloadDisposition(downloadName));
 
     try {
-      await streamRemoteFile(fileUrl, res);
+      // Stream using the secure, signed Cloudinary download URL
+      await streamRemoteFile(cloudinaryDownloadUrl, res);
     } catch (streamErr) {
       console.error('Stream error, falling back to redirect:', streamErr.message);
       if (!res.headersSent) {
