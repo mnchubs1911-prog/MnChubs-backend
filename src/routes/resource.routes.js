@@ -12,19 +12,19 @@ import {
   getRecentResources,
   requestResource,
 } from '../controllers/resource.controller.js';
-import { protect, optionalAuth } from '../middlewares/auth.js';
+import { protect } from '../middlewares/auth.js';
 import { uploadSingle } from '../middlewares/upload.js';
 import { validate } from '../middlewares/validate.js';
 import { resourceValidation } from '../utils/validators.js';
 
 const router = express.Router();
 
-// Public routes
-router.get('/', getResources);
-router.get('/top', getTopResources);
-router.get('/recent', getRecentResources);
-router.get('/:slug', optionalAuth, getResource);
-router.get('/:id/download', downloadResource);
+// Resource data and downloads are only available to authenticated users.
+router.get('/', protect, getResources);
+router.get('/top', protect, getTopResources);
+router.get('/recent', protect, getRecentResources);
+router.get('/:slug', protect, getResource);
+router.get('/:id/download', protect, downloadResource);
 
 import { authorize } from '../middlewares/roles.js';
 
